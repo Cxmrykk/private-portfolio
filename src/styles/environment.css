@@ -28,7 +28,7 @@
    Both WebGL canvases are pinned to the top-left and sized to the
    LARGE viewport (100lvh). On mobile the browser toolbar collapsing
    and expanding then never resizes them, so the drawing buffers and
-   the ocean texture are not reallocated mid-scroll (renderer.js maps
+   render targets are not reallocated mid-scroll (renderer.js maps
    panel rects through the canvas's own CSS box). The 100% line is
    the fallback for browsers without viewport units. */
 #sea{

@@ -9,8 +9,6 @@
 
 const NATIVELY_FOCUSABLE = 'a[href], button, input, select, textarea, [tabindex]';
 
-/* Move focus without letting the browser scroll it into view;
-   the scroller is already animating there. */
 function focusQuietly(el){
   if (!el.matches(NATIVELY_FOCUSABLE)) el.setAttribute('tabindex', '-1');
   el.focus({ preventScroll: true });
@@ -30,7 +28,7 @@ export function bindAnchorLinks(scroller){
     const link = e.target instanceof Element ? e.target.closest('a[href^="#"]') : null;
     if (!link) return;
 
-    e.preventDefault();   // no #hash in the URL
+    e.preventDefault();
     const target = targetOf(link.getAttribute('href'));
     if (!target) return;
 
@@ -38,7 +36,6 @@ export function bindAnchorLinks(scroller){
     focusQuietly(target);
   });
 
-  /* Opened with a fragment (old link, bookmark): go there, then drop it */
   if (window.location.hash){
     const target = targetOf(window.location.hash);
     if (target) scroller.goTo(target, { instant: true });

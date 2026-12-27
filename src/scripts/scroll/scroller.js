@@ -18,44 +18,25 @@
    stop, and once things go quiet eases out of any gap between
    sections into the nearest one.
 
-   Recognising our own scrolls: WebKit on iOS scrolls in a
-   separate UI process, so a scroll event after scrollTo() can
-   report a position from a frame or two earlier. Comparing it
-   with only the last value written made every fast hop look
-   like an external scroll there: the hop was cancelled and the
-   settle pass eased the reader back into the section they had
-   just left. So every position written in the last RECENT_MS is
-   remembered, and a scroll event counts as ours when it lies
-   within the span of those writes (or of the hop in progress).
+   Recognising our own scrolls: iOS WebKit can report a scroll
+   position from a frame or two earlier, so every position written
+   in the last RECENT_MS is remembered, and a scroll event counts
+   as ours when it lies within the span of those writes (or of the
+   hop in progress).
 
    Timing: the engine steps in the 'scroll' phase of the shared
    frame driver (../frame.js), so every scroll write lands in the
-   same frame, just before the ocean draws the glass for it. Finger
-   drags are applied there too rather than straight from touchmove;
-   otherwise on a high-refresh display the page could move on a
-   frame the glass is not redrawn on.
+   same frame, just before the ocean draws the glass for it.
    ============================================================ */
 import { getStops, layoutGaps, measureRanges, nearestStop, clamp } from './sections.js';
 import { onFrame, wake } from '../frame.js';
 
-/* Per-frame easing at 60 fps: wheel / key steps, and touch flick glide */
 const EASE_STEP  = 0.16;
 const EASE_GLIDE = 0.075;
-
-/* Standard hop duration */
 const HOP_MS = 1000;
-
-/* The initial plunge from the surface (or returning to it) takes longer */
 const DIVE_HOP_MS = 1400;
-
-/* px of disagreement before a scroll counts as not ours */
 const SYNC_TOLERANCE = 2;
-
-/* How long a written position is remembered: covers the scroll
-   events iOS delivers late, with plenty of margin */
 const RECENT_MS = 400;
-
-/* Quiet time after an external scroll before leaving a gap */
 const SETTLE_MS = 350;
 
 function easeInOutCubic(t){
@@ -69,20 +50,16 @@ export function createScroller(){
   layoutGaps(stops);
   let ranges = measureRanges(stops);
 
-  let currentY = window.scrollY;   // position on screen
-  let targetY = currentY;          // where within-motion is heading
-  let written = currentY;          // last value this engine wrote
+  let currentY = window.scrollY;
+  let targetY = currentY;
+  let written = currentY;
   let active = nearestStop(ranges, currentY).index;
   let easeK = EASE_STEP;
 
-  /* Positions written recently, oldest first, with their times */
   const recentY = [];
   const recentT = [];
 
-  /* { index, from, to, edge, t0, dur }; edge 'start' | 'end' | null */
   let hop = null;
-
-  /* True while there is motion (or a pending write) for tick() */
   let animating = false;
   let settleTimer = 0;
 
@@ -106,18 +83,14 @@ export function createScroller(){
     window.scrollTo(0, y);
   }
 
-  /* Could this scroll position have come from one of our own writes,
-     possibly reported late (iOS)? */
   function isOwnScroll(y){
     if (Math.abs(y - written) <= SYNC_TOLERANCE) return true;
 
-    /* Anywhere along the hop in progress */
     if (hop){
       const lo = Math.min(hop.from, hop.to), hi = Math.max(hop.from, hop.to);
       if (y >= lo - SYNC_TOLERANCE && y <= hi + SYNC_TOLERANCE) return true;
     }
 
-    /* Within the span of the recent writes */
     pruneRecent(performance.now());
     if (!recentY.length) return false;
     let lo = written, hi = written;
@@ -128,7 +101,6 @@ export function createScroller(){
     return y >= lo - SYNC_TOLERANCE && y <= hi + SYNC_TOLERANCE;
   }
 
-  /* ---------- animation (frame driver, 'scroll' phase) ---------- */
   function tick(now, dt){
     if (!animating) return false;
 
@@ -159,17 +131,12 @@ export function createScroller(){
 
   onFrame('scroll', tick);
 
-  /* ---------- layout ---------- */
   function edgeY(index, edge){
     const r = ranges[index];
     return edge === 'end' ? r.end : r.start;
   }
 
-  /* Re-size the gaps and re-measure every stop. clampNow pulls the
-     page back inside the active range if the layout moved it out. */
   function refresh(clampNow = true){
-    /* Where the reader is inside the active stop, so a change in the
-       water above it doesn't carry them somewhere else. */
     const prev = ranges[active];
     const offset = prev ? currentY - prev.start : 0;
 
@@ -184,7 +151,6 @@ export function createScroller(){
       hop.to = hop.edge ? edgeY(hop.index, hop.edge) : clamp(hop.to, r.start, r.end);
       targetY = hop.to;
       if (moved){
-        /* The glide's start point no longer exists; land now */
         active = hop.index;
         currentY = hop.to;
         hop = null;
@@ -209,22 +175,16 @@ export function createScroller(){
     }
   }
 
-  /* ---------- hops ---------- */
   function startHop(index, y, edge){
     let dur = 0;
-
     if (!reduced()){
-      /* The plunge to / from the surface hero is the grand transition;
-         hops between the deep-water sections are snappier. */
       dur = (active === 0 || index === 0) ? DIVE_HOP_MS : HOP_MS;
     }
-
     hop = { index, from: currentY, to: y, edge, t0: performance.now(), dur };
     targetY = y;
     kick();
   }
 
-  /* edge: land at the stop's 'start' (top) or 'end' (bottom) */
   function hopTo(index, edge = 'start'){
     refresh(false);
     if (index < 0 || index >= ranges.length) return false;
@@ -234,14 +194,11 @@ export function createScroller(){
     return true;
   }
 
-  /* Next stop down (dir 1) lands on its top; next stop up (-1)
-     lands on its bottom, so the reader continues where they were. */
   function hopBy(dir){
     if (hop) return false;
     return hopTo(active + dir, dir > 0 ? 'start' : 'end');
   }
 
-  /* Instant jump (initial deep link) */
   function jump(index, edge = 'start'){
     refresh(false);
     if (index < 0 || index >= ranges.length) return;
@@ -257,7 +214,6 @@ export function createScroller(){
     return stop ? stops.indexOf(stop) : -1;
   }
 
-  /* Hop to the stop containing (or contained by) an element */
   function goTo(el, { instant = false } = {}){
     const i = stopIndexFor(el);
     if (i < 0) return false;
@@ -265,14 +221,12 @@ export function createScroller(){
     return hopTo(i, 'start');
   }
 
-  /* ---------- within-section motion ---------- */
   function atEdge(dir){
     if (!ranges.length) return true;
     const r = ranges[active];
     return dir > 0 ? targetY >= r.end - 0.5 : targetY <= r.start + 0.5;
   }
 
-  /* Eased step, clamped to the active section */
   function scrollBy(dy, ease = EASE_STEP){
     if (hop || !ranges.length) return;
     const r = ranges[active];
@@ -281,8 +235,6 @@ export function createScroller(){
     kick();
   }
 
-  /* 1:1 finger tracking, clamped to the active section. The position
-     is taken immediately; the write happens on the next frame. */
   function dragBy(dy){
     if (hop || !ranges.length) return;
     const r = ranges[active];
@@ -291,18 +243,15 @@ export function createScroller(){
     kick();
   }
 
-  /* Momentum after a flick; still clamped, so it never hops */
   function glide(dist){
     scrollBy(dist, EASE_GLIDE);
   }
 
-  /* A finger landed: catch any glide in place */
   function stop(){
     if (hop) return;
     targetY = currentY;
   }
 
-  /* ---------- external scrolls ---------- */
   function settle(){
     if (hop) return;
     refresh(false);
@@ -319,7 +268,6 @@ export function createScroller(){
     const y = window.scrollY;
     if (isOwnScroll(y)) return;
 
-    /* Someone else moved the page: adopt the position */
     hop = null;
     animating = false;
     currentY = targetY = written = y;
@@ -334,14 +282,10 @@ export function createScroller(){
   window.addEventListener('resize', () => refresh());
   window.addEventListener('load', () => refresh());
 
-  /* Fonts swapping in or text reflowing changes section heights, and
-     with them the gaps. Re-sizing a gap resizes the body too, but the
-     second pass finds nothing to change, so this settles at once. */
   if ('ResizeObserver' in window){
     new ResizeObserver(() => refresh()).observe(document.body);
   }
 
-  /* Reloaded part-way down the page: ease into the nearest section */
   settle();
 
   return {

@@ -8,9 +8,7 @@
      render   the ocean reads panel rects and draws both canvases
 
    So the glass is always drawn for the scroll position the page
-   is painted at. (With separate loops, the ocean's callback
-   usually ran before the scroller's, and every panel trailed its
-   own text by one frame of motion.)
+   is painted at.
 
    Pacing: callbacks run on "paced" frames only, one every
    `divisor` display refreshes, so the scene runs at the refresh
@@ -20,8 +18,8 @@
      240 Hz                 every fourth
    The refresh interval is estimated from recent frame deltas
    (25th percentile, so dropped frames don't skew it) and re-checked
-   while the loop runs, e.g. when the window moves to another
-   display. A late frame is never followed by a skipped one.
+   while the loop runs. A late frame is never followed by a
+   skipped one.
 
    Callbacks receive (now, dt), dt in seconds (<= 0.05) since the
    previous paced frame, and return true to keep the loop alive.

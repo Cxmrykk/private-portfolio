@@ -1,18 +1,20 @@
 /* ============================================================
-   DIVE CONTROLLER — maps scroll position to camera depth
-   The depth curve itself lives in gl/camera.js, shared with the
-   CPU-side bubble field and the per-frame shader uniforms.
+   DIVE CONTROLLER — maps scroll position to dive progress
+   The camera curve itself lives in gl/camera.js. This module owns
+   the dive value (0 at the surface, 1 at the bottom of the page),
+   eased in the 'camera' phase of the frame driver, after the
+   scroller has written this frame's scroll position and before
+   the ocean draws.
 
-   Runs in the 'camera' phase of the shared frame driver
-   (frame.js): after the scroller has written this frame's scroll
-   position, before the ocean draws. The easing is time-based, so
-   it behaves the same on 60 Hz and high-refresh displays.
-
-   Layout metrics (the anchor's offset, the page height) only
-   change with layout, so they are measured on resize / load /
-   body resize rather than on every scroll.
+   The surface-break veil and body.is-underwater follow the
+   camera's real depth below the waves, which the ocean reports
+   every frame through setDepth(). Until it does (or if WebGL is
+   unavailable) the depth is estimated from the dive curve over a
+   flat seabed, so the CSS fallback still dives.
    ============================================================ */
 import { diveHeight } from './gl/camera.js';
+import { lerp } from './gl/core/math.js';
+import { WATER } from './gl/quality.js';
 import { onFrame, wake } from './frame.js';
 
 export const Dive = (function () {
@@ -27,38 +29,48 @@ export const Dive = (function () {
   /* Per-frame easing factor at 60 fps */
   const EASE = 0.085;
 
-  let current = 0, camY = 3.3, under = false;
+  let current = 0;
+  let depth = -3.3;        // metres below the water surface (negative: above it)
+  let external = false;    // the ocean is reporting the real depth
+  let under = false;
+  let splashKey = '';
   let anchorTop = window.innerHeight;
   let maxScroll = 1;
-  let dirty = true;     // apply() needed even if `current` did not move
-  let started = false;  // initial measurement done
+  let dirty = true;
+  let started = false;
   const listeners = [];
 
-  /* Reef proximity straight from the UI slider (0..1) */
   function getShallow() {
     return shallowSlider ? parseFloat(shallowSlider.value) / 100 : 0;
   }
 
-  /* piecewise depth mapping (see diveHeight in gl/camera.js):
-     Phase 1 (0.0 - 0.3): scroll to #projects, dive from 3.3 to -4.0 (a satisfying initial plunge)
-     Phase 2 (0.3 - 1.0): scroll to bottom, dive from -4.0 to 1.5 units above the seabed */
-  function camFromDive(d) {
-    return diveHeight(d, getShallow());
+  /* Estimate over a flat seabed, used until the ocean reports in */
+  function estimatedDepth() {
+    const floor = -lerp(WATER.deepDepth, WATER.reefDepth, getShallow());
+    return -diveHeight(current, floor);
   }
 
-  function apply() {
-    camY = camFromDive(current);
+  function applyVeil() {
+    const camY = -depth;
 
     /* white-water veil while breaking the surface */
     if (splash) {
       const s = Math.max(0, 1 - Math.abs(camY) / 2.0);
-      splash.style.opacity = (s * s * 0.7).toFixed(3);
+      const key = (s * s * 0.7).toFixed(3);
+      if (key !== splashKey) {
+        splashKey = key;
+        splash.style.opacity = key;
+      }
     }
 
     /* hysteresis so the class does not flicker on the boundary */
     if (!under && camY < 0.15) { under = true;  body.classList.add('is-underwater'); }
     else if (under && camY > 0.9) { under = false; body.classList.remove('is-underwater'); }
+  }
 
+  function apply() {
+    if (!external) depth = estimatedDepth();
+    applyVeil();
     for (let i = 0; i < listeners.length; i++) listeners[i](current);
   }
 
@@ -78,7 +90,7 @@ export const Dive = (function () {
     const remaining = scrollY - anchorTop;
     const totalRemaining = maxScroll - anchorTop;
     if (totalRemaining > 0) return 0.3 + 0.7 * Math.min(1, remaining / totalRemaining);
-    return 0.3; // fallback if body is somehow too short
+    return 0.3;
   }
 
   /* Frame driver, 'camera' phase */
@@ -100,19 +112,14 @@ export const Dive = (function () {
 
   onFrame('camera', update);
 
-  /* External scrolls (scrollbar, find in page) need a frame too;
-     the scroller's own writes already have one. */
   window.addEventListener('scroll', wake, { passive: true });
   window.addEventListener('resize', measure);
   window.addEventListener('load', measure);
 
-  /* Late layout changes (web fonts swapping in, text reflow, section
-     gaps being re-sized) change the page height after 'load'. */
   if ('ResizeObserver' in window) {
     new ResizeObserver(() => measure()).observe(document.body);
   }
 
-  /* re-apply the camera depth if user drags the proximity slider */
   if (shallowSlider) {
     shallowSlider.addEventListener('input', () => {
       dirty = true;
@@ -120,7 +127,6 @@ export const Dive = (function () {
     });
   }
 
-  /* wait a tick for DOM layout to get an accurate offsetTop for the anchor */
   setTimeout(() => {
     measure();
     current = targetFor(window.scrollY);
@@ -131,7 +137,14 @@ export const Dive = (function () {
 
   return {
     get value(){ return current; },
-    get camY(){ return camY; },
-    onUpdate(fn){ listeners.push(fn); }
+    get camY(){ return -depth; },
+    onUpdate(fn){ listeners.push(fn); },
+    /* metres below the surface, from the ocean (positive under water) */
+    setDepth(d){
+      if (!Number.isFinite(d)) return;
+      external = true;
+      depth = d;
+      applyVeil();
+    }
   };
 })();

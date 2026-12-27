@@ -1,73 +1,116 @@
 /* ============================================================
-   CAMERA — the camera model, computed on the CPU
-   The shaders no longer build the camera per pixel: camOrigin(),
-   camPitch() and submergence() are evaluated here once per frame
-   and uploaded as uniforms (gl/lighting.js). The bubble field
-   uses the same functions, so everything sees one camera.
-   Inputs map to the shader uniforms:
-     clock → uTime, dive → uDive, shallow → uShallow,
-     scroll → uScroll, mouseX / mouseY → uMouse
-   seabedDepth() is still mirrored in GLSL (common.glsl.js).
+   CAMERA — the scroll-driven dive camera
+   Same motion as the old site, in metres:
+     - dive curve: plunge from 3.3 m above the water to 4 m below
+       over the first 30% of the dive, then descend to 1.5 m above
+       the seabed at the bottom of the page
+     - drift forward at 0.78 m/s, a slow idle bob, sideways sway
+       under water, mouse parallax (x shift, lift and pitch)
+     - pitch as a ray shear (focal length 1.45): tilted slightly
+       down at the surface, level from just before the Projects
+       section to the bottom of the page. Below that point
+       scrolling only lowers the camera; it never turns it.
+   Near the surface the camera rides the swell: its height is taken
+   relative to the (eased) water height under it, so big waves lift
+   and drop the view like a boat instead of washing over the lens.
+   The share fades out with depth. Both the easing rate and the
+   fade depth grow with the wave scale, so a bigger sea keeps the
+   same clearance above the water and the same cover below it.
+   The seabed is followed smoothly (a few samples ahead, eased),
+   and the camera never goes closer than 0.9 m to it.
    ============================================================ */
+import { clamp, lerp, smoothstep, terrainHeight } from './core/math.js';
 
-export function clamp(x, lo, hi){
-  return Math.min(hi, Math.max(lo, x));
-}
+export const FOCAL_LENGTH = 1.45;
+export const FOV = 2 * Math.atan(1 / FOCAL_LENGTH);
 
-export function mix(a, b, t){
-  return a + (b - a) * t;
-}
+const SURFACE_HEIGHT = 3.3;
+const PLUNGE_DEPTH = -4.0;
+const ABOVE_FLOOR = 1.5;
+const FLOOR_CLEARANCE = 0.9;
+const DRIFT_SPEED = 0.78;
+const FLOOR_RATE = 1.2;
+const SWELL_RATE = 1.6;      // how quickly the camera follows the water height (wave scale 1)
+const SWELL_FADE_DEPTH = 6;  // m below the surface where riding the swell has faded out (wave scale 1)
+const LEVEL_DIVE = 0.25;     // dive value at which the camera is level; Projects starts just after
+const FLOOR_SAMPLES = [[0, 0], [0, -4], [0, -8], [2, -2], [-2, -2], [0, 3]];
 
-export function smoothstep(e0, e1, x){
-  const t = clamp((x - e0) / (e1 - e0), 0, 1);
-  return t * t * (3 - 2 * t);
-}
-
-/* GLSL: seabedDepth() */
-export function seabedDepth(shallow){
-  return mix(-27.0, -12.0, shallow);
-}
-
-/* The piecewise dive curve without the idle bob or mouse lift.
-   Phase 1 (0.0 - 0.3): plunge from 3.3 to -4.0
-   Phase 2 (0.3 - 1.0): descend from -4.0 to 1.5 units above the seabed */
-export function diveHeight(dive, shallow){
+/* Phase 1 (0.0 - 0.3): plunge from 3.3 to -4.0
+   Phase 2 (0.3 - 1.0): descend from -4.0 to 1.5 m above the seabed */
+export function diveHeight(dive, floorY){
   const d = clamp(dive, 0, 1);
   if (d < 0.3){
     const t = d / 0.3;
-    return 3.3 - 7.3 * t * t;
+    return SURFACE_HEIGHT - (SURFACE_HEIGHT - PLUNGE_DEPTH) * t * t;
   }
   const t = (d - 0.3) / 0.7;
-  return mix(-4.0, seabedDepth(shallow) + 1.5, t);
+  return lerp(PLUNGE_DEPTH, floorY + ABOVE_FLOOR, t);
 }
 
-/* Camera height: dive curve + idle bob + mouse lift */
-export function camHeight(state){
-  return diveHeight(state.dive, state.shallow)
-       + Math.sin(state.clock * 0.42) * 0.16
-       + state.mouseY * 0.35;
-}
-
-/* Camera position. Writes into `out` to avoid per-frame allocation. */
-export function camOrigin(state, out = [0, 0, 0]){
-  const sub = smoothstep(0.15, 0.60, clamp(state.dive, 0, 1));
-  out[0] = state.mouseX * 1.6 + Math.sin(state.clock * 0.23) * 0.6 * sub;
-  out[1] = camHeight(state);
-  out[2] = -state.clock * 0.78;
-  return out;
-}
-
-/* Pitch, applied in the shader as a shear on the view ray (camRay),
-   so the camera axes stay aligned with world x / y / -z. */
-export function camPitch(state){
+/* Pitch, as a shear on (uv.x, uv.y + p, -1.45) view rays */
+export function pitchShear(state){
   const d = clamp(state.dive, 0, 1);
-  return mix(-0.085 - state.scroll * 0.02, 0.0, smoothstep(0.0, 0.45, d))
-       + smoothstep(0.30, 0.62, d) * (1.0 - smoothstep(0.70, 1.0, d) * 0.66) * 0.30
+  return lerp(-0.085 - state.scroll * 0.02, 0.0, smoothstep(0.0, LEVEL_DIVE, d))
        + state.mouseY * 0.035;
 }
 
-/* 0 in air, 1 under water. Crosses over while the camera is within
-   one unit of the waterline, which the splash veil (|camY| < 2) hides. */
-export function submergence(state){
-  return 1.0 - smoothstep(-1.0, 1.0, camHeight(state));
+export function createCamera(){
+  return {
+    position: [0, SURFACE_HEIGHT, 0],
+    forward: [0, 0, -1],
+    right: [1, 0, 0],
+    up: [0, 1, 0],
+    fov: FOV,
+    velocity: [0, 0, 0],
+    pitch: 0,
+    floorY: null,
+    swellY: null
+  };
 }
+
+/* state: { dive, clock, scroll, mouseX, mouseY, surfaceY } */
+export function updateCamera(cam, state, waterDepth, dt, waveScale = 1){
+  const d = clamp(state.dive, 0, 1);
+  const sub = smoothstep(0.15, 0.60, d);
+  const x = state.mouseX * 1.6 + Math.sin(state.clock * 0.23) * 0.6 * sub;
+  const z = -state.clock * DRIFT_SPEED;
+  const ease = (rate) => 1 - Math.exp(-dt * rate);
+
+  let floor = -Infinity;
+  for (const [ox, oz] of FLOOR_SAMPLES){
+    floor = Math.max(floor, terrainHeight(x + ox, z + oz, waterDepth));
+  }
+  if (cam.floorY === null || !(dt > 0)) cam.floorY = floor;
+  else cam.floorY += (floor - cam.floorY) * ease(FLOOR_RATE);
+
+  const swell = Math.max(1, waveScale);
+  const surface = Number.isFinite(state.surfaceY) ? state.surfaceY : 0;
+  if (cam.swellY === null || !(dt > 0)) cam.swellY = surface;
+  else cam.swellY += (surface - cam.swellY) * ease(SWELL_RATE * swell);
+
+  const base = diveHeight(d, cam.floorY);
+  const ride = smoothstep(-SWELL_FADE_DEPTH * swell, 0, base);
+  let y = base + cam.swellY * ride
+        + Math.sin(state.clock * 0.42) * 0.16
+        + state.mouseY * 0.35;
+  y = Math.max(y, terrainHeight(x, z, waterDepth) + FLOOR_CLEARANCE);
+
+  const p = cam.position;
+  if (dt > 0){
+    cam.velocity[0] = (x - p[0]) / dt;
+    cam.velocity[1] = (y - p[1]) / dt;
+    cam.velocity[2] = (z - p[2]) / dt;
+  } else {
+    cam.velocity[0] = cam.velocity[1] = cam.velocity[2] = 0;
+  }
+  p[0] = x; p[1] = y; p[2] = z;
+
+  const pitch = Math.atan(pitchShear(state) / FOCAL_LENGTH);
+  cam.pitch = pitch;
+  const sp = Math.sin(pitch), cp = Math.cos(pitch);
+  cam.forward[0] = 0; cam.forward[1] = sp; cam.forward[2] = -cp;
+  cam.right[0] = 1; cam.right[1] = 0; cam.right[2] = 0;
+  cam.up[0] = 0; cam.up[1] = cp; cam.up[2] = sp;
+  return cam;
+}
+

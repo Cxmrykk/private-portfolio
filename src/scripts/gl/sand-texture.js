@@ -1,32 +1,30 @@
 /* ============================================================
    SAND TEXTURE — the seabed albedo, shared by both contexts
-   The image is decoded once (loadSand) and uploaded separately
+   The photo is decoded once (loadSand) and uploaded separately
    into each WebGL2 context (createSandTexture), since texture
    objects cannot be shared between contexts.
 
-   - Uploaded as SRGB8_ALPHA8, so the shader samples linear light
-     like the rest of its maths. (SRGB8 is not colour-renderable,
-     so generateMipmap would fail on it.)
+   - Uploaded as SRGB8_ALPHA8, so the shader samples linear light.
+     (SRGB8 is not colour-renderable, so generateMipmap would fail.)
    - Full mip chain + anisotropic filtering: the seabed is seen at
-     grazing angles out to ~240 units, which aliases badly without.
+     grazing angles, which aliases badly without.
    - REPEAT wrapping; the shader breaks up the tiling itself.
    - The photo's mean linear colour is measured once and handed to
      the shader (uSandMean), which divides it out and substitutes
-     the tuned sand colour. The texture only contributes detail, so
-     the day / sunset / night grading stays as authored.
-   - Until the image arrives, each context holds a 1x1 texture in
-     the fallback colour, so the sampler is always complete and
-     nothing flashes black.
+     the tuned sand colour, so the texture only adds detail.
+   - Until the photo arrives, each context holds a 1x1 texture in
+     the fallback colour, so nothing flashes black.
 
    Avoiding hitches when the photo arrives:
-   - Decoded with createImageBitmap (off the main thread, and a
-     cheaper texture source than an <img>).
+   - Decoded with createImageBitmap where available.
    - The mean is summed in row bands, yielding whenever a slice
-     runs past SLICE_MS, instead of in one long loop. The sum is
-     the same, in the same order.
+     runs past SLICE_MS.
    - Uploads (texImage2D + generateMipmap) are queued and run one
      per animation frame, so the two contexts never upload in the
      same frame.
+
+   The returned handle has { target, id } like every other texture
+   (gl/core/gl.js), so programs bind it like any sampler.
    ============================================================ */
 import sandUrl from '../../assets/sand.jpg';
 
@@ -34,7 +32,6 @@ import sandUrl from '../../assets/sand.jpg';
    normalisation yields exactly the tuned sand colour. */
 const FALLBACK_BYTES = new Uint8Array([214, 200, 164, 255]);
 
-/* sRGB byte -> linear, as a lookup table */
 const SRGB_TO_LINEAR = new Float32Array(256);
 for (let i = 0; i < 256; i++){
   const c = i / 255;
@@ -48,9 +45,6 @@ const FALLBACK_MEAN = Object.freeze([
 ]);
 
 const MAX_ANISOTROPY = 8;
-
-/* Mean measurement: rows per getImageData call, and the longest
-   stretch of main-thread work before yielding */
 const BAND_ROWS = 64;
 const SLICE_MS = 4;
 
@@ -97,7 +91,6 @@ async function decode(){
   return image;
 }
 
-/* Mean linear colour of the whole image, in time slices */
 async function measureMean(image){
   const w = image.naturalWidth || image.width;
   const h = image.naturalHeight || image.height;
@@ -125,7 +118,6 @@ async function measureMean(image){
     }
   }
 
-  /* release the backing store */
   canvas.width = canvas.height = 0;
 
   const n = Math.max(1, w * h);
@@ -148,51 +140,55 @@ export function loadSand(){
   return pending;
 }
 
-/* Creates this context's sand texture on unit 1 (unit 0 belongs to
-   the ocean render target). Always leaves TEXTURE0 active.
-   onUploaded is called once the photo is in this context. */
-export function createSandTexture(gl, onUploaded = null){
-  const tex = gl.createTexture();
+/* Creates this context's sand texture. onUploaded is called once the
+   photo is in this context, so a static page can redraw with it. */
+export function createSandTexture(gpu, onUploaded = null){
+  const { gl } = gpu;
+  const id = gl.createTexture();
   const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
 
-  gl.activeTexture(gl.TEXTURE1);
-  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, id);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, FALLBACK_BYTES);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
-  gl.activeTexture(gl.TEXTURE0);
 
-  const handle = {
-    tex,
+  let alive = true;
+
+  const handle = gpu.track({
+    id,
+    target: gl.TEXTURE_2D,
     mean: FALLBACK_MEAN.slice(),
     ready: false,
-
-    upload(image, mean){
-      gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, image);
-      gl.generateMipmap(gl.TEXTURE_2D);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-      if (aniso){
-        const max = gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT);
-        gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(MAX_ANISOTROPY, max));
-      }
-      gl.activeTexture(gl.TEXTURE0);
-
-      handle.mean = mean.slice();
-      handle.ready = true;
+    destroy: () => {
+      alive = false;
+      gl.deleteTexture(id);
     }
-  };
+  });
+
+  function upload(image, mean){
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, id);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, image);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    if (aniso){
+      const max = gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT);
+      gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(MAX_ANISOTROPY, max));
+    }
+    handle.mean = mean.slice();
+    handle.ready = true;
+  }
 
   loadSand().then((data) => {
     if (!data) return;
     scheduleUpload(() => {
-      if (gl.isContextLost()) return;
-      handle.upload(data.image, data.mean);
+      if (!alive || gl.isContextLost()) return;
+      upload(data.image, data.mean);
       if (onUploaded) onUploaded();
     });
   });

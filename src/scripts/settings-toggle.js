@@ -21,9 +21,6 @@ export function initSettingsToggle(){
 
   let open = false;
 
-  /* returnFocus: move focus back to the toggle (keyboard close).
-     Otherwise any focused slider is blurred, because iOS does not
-     blur on a tap outside and the focus ring would linger. */
   function setOpen(next, returnFocus = false){
     if (next === open) return;
     open = next;
@@ -41,9 +38,6 @@ export function initSettingsToggle(){
 
   toggle.addEventListener('click', () => setOpen(!open));
 
-  /* Tap or click anywhere outside the controls closes the panel.
-     The group itself ignores the pointer, so only the pill and the
-     open panel can ever be the target inside it. */
   document.addEventListener('pointerdown', (e) => {
     if (open && !group.contains(e.target)) setOpen(false);
   }, { passive: true });
@@ -52,9 +46,6 @@ export function initSettingsToggle(){
     if (open && e.key === 'Escape') setOpen(false, true);
   });
 
-  /* Tabbing out of the group closes it. A null relatedTarget (focus
-     dropped by a tap, or the blur in setOpen) is ignored here; the
-     pointerdown handler covers taps. */
   group.addEventListener('focusout', (e) => {
     if (open && e.relatedTarget && !group.contains(e.relatedTarget)) setOpen(false);
   });

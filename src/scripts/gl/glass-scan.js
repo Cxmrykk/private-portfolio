@@ -5,31 +5,22 @@
    Each item also carries its dye (see seasons.css):
    [r, g, b, strength] in 0..1, strength 0 = clear glass.
 
-   Caching: computed-style reads force the browser to bring style
-   up to date, so they are not done every frame. Each element's
-   style-derived data (opacity, visibility, z-index, radius, dye,
-   type) is cached and re-read only when something can have
-   changed it:
-     - a class / hidden attribute changes anywhere (selectors)
+   Caching: computed-style reads force a style update, so they are
+   not done every frame. Each element's style-derived data is
+   cached and re-read only when something can have changed it:
+     - a class / hidden attribute changes anywhere
      - a style attribute changes on glass or an ancestor of glass
      - the window resizes (media queries)
      - a transition runs on the element (read every frame until
        it ends, then once more for the settled value)
    Elements are re-queried only when the DOM tree changes.
    Rects are still read every frame; they move with scrolling.
-   The returned lists and items are reused between calls.
    ============================================================ */
 const SELECTOR = '.glass, .btn';
 
 const NO_TINT = Object.freeze([0, 0, 0, 0]);
 
-/* Parsed tints keyed by their raw CSS strings; there are only a
-   handful of distinct values, so this avoids re-parsing. */
 const tintCache = new Map();
-
-/* Last geometry written to each blur box, so unchanged boxes are not
-   re-styled every frame (each write invalidates style and forces the
-   backdrop-filter layer to be recomposited). */
 const blurKeys = new WeakMap();
 
 let elements = [];
@@ -37,8 +28,8 @@ let listDirty = true;
 let styleEpoch = 0;
 let observing = false;
 
-const items = new Map();     // element -> cached item
-const running = new Map();   // element -> number of running transitions
+const items = new Map();
+const running = new Map();
 
 const baseList = [];
 const uiList = [];
@@ -83,8 +74,6 @@ function onMutations(mutations){
       listDirty = true;
       styleEpoch++;
     } else if (m.attributeName === 'style'){
-      /* Inline styles written every frame elsewhere (splash veil,
-         blur boxes, overlays) hold no glass and are ignored. */
       if (containsGlass(m.target)) styleEpoch++;
     } else {
       styleEpoch++;
@@ -104,7 +93,7 @@ function onTransition(e){
   }
   if (n <= 1) running.delete(el);
   else running.set(el, n - 1);
-  styleEpoch++;   // pick up the settled values
+  styleEpoch++;
 }
 
 function observe(){
@@ -124,7 +113,7 @@ function observe(){
 function createItem(el){
   return {
     el,
-    style: window.getComputedStyle(el),   // live declaration
+    style: window.getComputedStyle(el),
     type: 0,
     z: 1,
     op: 1,
@@ -156,9 +145,8 @@ function readStyle(item){
 
 function byZ(a, b){ return a.z - b.z; }
 
-/* Elements at z >= 20 (header, water controls) sit above the page
-   content and render on the transparent UI canvas; the rest render
-   on the base canvas beneath the DOM. */
+/* Elements at z >= 20 (header, water controls) render on the UI
+   canvas above the page; the rest on the base canvas beneath it. */
 export function scanGlass(){
   if (!observing) observe();
 
@@ -195,7 +183,7 @@ export function scanGlass(){
   return result;
 }
 
-/* Keep one CSS backdrop-blur box under each UI panel so page text
+/* One CSS backdrop-blur box under each UI panel, so page text
    sliding beneath the header is frosted; the shader frosts the ocean. */
 export function syncBlurLayer(uiItems){
   const layer = document.getElementById('ui-blur-layer');

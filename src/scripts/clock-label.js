@@ -9,14 +9,11 @@
              is rendering (state.dayTime, 0..24). That is Sydney's
              clock normally, and wherever the visitor has put the
              Time of Day slider otherwise, so the label always
-             matches the sun and moon on screen. It is cosmetic:
-             the label simply follows the sky.
+             matches the sun and moon on screen.
 
      timer   until ocean.js reports in (or if it never does, e.g.
              WebGL is unavailable) the label shows Sydney's real
-             time, refreshed on the minute. A timer aimed at the
-             next minute boundary rather than a polling interval,
-             so the page is otherwise idle. Coming back to a hidden
+             time, refreshed on the minute. Coming back to a hidden
              tab refreshes at once, since timers are throttled
              there. Once the ocean has taken over, the timer stops
              painting.
@@ -31,7 +28,6 @@ const BUTTON_NAME = 'Settings';
 
 const MINUTE_MS = 60000;
 const DAY_MINUTES = 1440;
-/* Aim a few ms past the boundary so the new minute is definitely in */
 const BOUNDARY_SLACK_MS = 50;
 
 /* en-US gives "6:13 PM" (en-AU would give a lowercase "pm") */
@@ -45,7 +41,7 @@ const timeFormat = new Intl.DateTimeFormat('en-US', {
 let targets = [];
 let text = '';
 let timer = 0;
-let external = false;   // ocean.js is driving the label
+let external = false;
 
 function paint(next){
   if (next === text) return;
@@ -53,7 +49,6 @@ function paint(next){
 
   for (const el of targets){
     el.textContent = text;
-    /* The control is the button around the label */
     const control = el.closest('button, [role="button"]');
     if (control) control.setAttribute('aria-label', `${BUTTON_NAME}, ${text}`);
   }
@@ -93,12 +88,11 @@ export function initClockLabel(){
   }
 
   function tick(){
-    if (external) return;   // the ocean is driving; stay out of the way
+    if (external) return;
     paint(realTime());
     schedule();
   }
 
-  /* Timers are throttled in background tabs: refresh on return */
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') tick();
   });

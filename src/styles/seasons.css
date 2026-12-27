@@ -51,3 +51,14 @@ body.no-webgl .glass[class*="season-"]{
   background:linear-gradient(180deg, rgba(var(--season), .38), rgba(var(--season), .14)) !important;
   border-color:rgba(var(--season), .60) !important;
 }
+
+/* ---------- CSS fallback for the layer above the page ----------
+   Without OffscreenCanvas the ocean still renders, but the header
+   and the water controls (which sit above the page) cannot be
+   drawn as WebGL glass, so they get the same flat slab. */
+body.no-ui-glass #ui-glass{display:none}
+body.no-ui-glass header .glass,
+body.no-ui-glass .sea-controls .glass{
+  background:linear-gradient(180deg, rgba(255,255,255,.14), rgba(255,255,255,.05)) !important;
+  border-color:rgba(255,255,255,.28) !important;
+}

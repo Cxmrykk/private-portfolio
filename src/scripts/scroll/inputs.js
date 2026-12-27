@@ -9,28 +9,18 @@
 
    A gesture that reaches an edge part-way (a long wheel spin,
    trackpad inertia, a touch flick, a held arrow key) can never
-   hop; it has to end first. That is what stops a long section
-   from accidentally throwing the reader into the next one.
+   hop; it has to end first.
 
    Wheel gestures are delimited by a short quiet gap, touch
    gestures by the finger, key gestures by auto-repeat.
    The water controls are left alone (their sliders need drags).
    ============================================================ */
 
-/* Quiet time that ends a wheel gesture (trackpad inertia included) */
 const GESTURE_GAP_MS = 200;
-
-/* Outward push needed at an edge before a hop fires */
 const WHEEL_HOP_PX = 40;
 const TOUCH_HOP_PX = 60;
-
-/* Inward travel after which a touch that began at an edge is no
-   longer allowed to hop */
 const TOUCH_DISARM_PX = 16;
-
-/* Touch flick → glide distance (px per px/ms of release velocity) */
 const GLIDE_MS = 325;
-/* Finger held still this long before lifting: no glide */
 const TOUCH_STALE_MS = 90;
 
 const LINE_PX = 16;
@@ -59,13 +49,12 @@ function bindWheel(scroller){
   let pressure = 0, pressureDir = 0;
 
   window.addEventListener('wheel', (e) => {
-    if (e.ctrlKey || scroller.count() === 0) return;           // pinch-zoom
-    if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;       // horizontal / back-swipe
+    if (e.ctrlKey || scroller.count() === 0) return;
+    if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
     e.preventDefault();
 
     const now = performance.now();
     if (now - last > GESTURE_GAP_MS){
-      /* a new gesture: remember which edges it started on */
       blocked = scroller.isHopping();
       armedDown = scroller.atEdge(1);
       armedUp = scroller.atEdge(-1);
@@ -82,31 +71,28 @@ function bindWheel(scroller){
 
     if (!scroller.atEdge(dir)){
       scroller.scrollBy(dy);
-      armedDown = armedUp = false;   // moved within: this gesture can't hop
+      armedDown = armedUp = false;
       pressure = 0;
       return;
     }
 
-    /* at an edge: only a gesture that started here may hop */
     if (!(dir > 0 ? armedDown : armedUp)) return;
     if (dir !== pressureDir){ pressure = 0; pressureDir = dir; }
     pressure += Math.abs(dy);
     if (pressure >= WHEEL_HOP_PX){
       pressure = 0;
-      if (scroller.hopBy(dir)) blocked = true;  // swallow the rest of this gesture
+      if (scroller.hopBy(dir)) blocked = true;
     }
   }, { passive: false });
 }
 
 /* ---------- touch ---------- */
 function bindTouch(scroller){
-  /* { startY, lastY, lastT, v, moved, mode, edgeDown, edgeUp }
-     mode: 'scroll' (ours) | 'blocked' (swallowed until lift) */
   let touch = null;
 
   window.addEventListener('touchstart', (e) => {
     if (e.touches.length > 1 || scroller.count() === 0 || closest(e.target, EXEMPT)){
-      touch = null;   // pinch-zoom and the water controls stay native
+      touch = null;
       return;
     }
     const t = e.touches[0];
@@ -128,7 +114,7 @@ function bindTouch(scroller){
 
     const y = e.touches[0].clientY;
     const dt = Math.max(1, e.timeStamp - touch.lastT);
-    const dy = touch.lastY - y;               // > 0 moves the page down
+    const dy = touch.lastY - y;
     touch.v = 0.8 * (dy / dt) + 0.2 * touch.v;
     touch.lastY = y;
     touch.lastT = e.timeStamp;
@@ -179,7 +165,7 @@ function bindKeys(scroller){
       case 'PageUp':    dir = -1; step = page; break;
       case ' ':
       case 'Spacebar':
-        if (closest(e.target, SPACE_ACTIVATES)) return;  // Space presses buttons
+        if (closest(e.target, SPACE_ACTIVATES)) return;
         dir = e.shiftKey ? -1 : 1; step = page;
         break;
       case 'Home':
@@ -198,7 +184,7 @@ function bindKeys(scroller){
     if (scroller.isHopping()) return;
 
     if (scroller.atEdge(dir)){
-      if (!e.repeat) scroller.hopBy(dir);   // a held key never hops
+      if (!e.repeat) scroller.hopBy(dir);
       return;
     }
     scroller.scrollBy(dir * step);

@@ -22,7 +22,7 @@
     <div class="bar-inner glass">
       <a class="mark" href="#top">Cameron<span class="mark-long"> Merrick</span></a>
       <nav class="bar-nav">
-        <a href="#projects">Projects</a>
+        <a href="#projects">Portfolio</a>
         <a href="#about">About</a>
         <a href="#contact">Contact</a>
       </nav>
@@ -41,20 +41,14 @@
       <h1>merrick.cam
         <em>Bringing concepts to life with innovative software — both as a hobby and in the professional industry.</em>
       </h1>
-      <div class="cta-row">
-        <a class="btn" href="#projects">See projects</a>
-        <a class="btn ghost" href="#contact">Get in touch</a>
-      </div>
       <a class="dive-hint" href="#projects"><span class="chev"></span>Dive into my projects</a>
     </section>
 
+    <!-- The Portfolio section. Its id stays "projects": scripts/dive.js
+         times the plunge through the surface by it. -->
     <section id="projects" data-stop>
       <div class="panel glass">
-        <div class="section-head">
-          <h2>Selected work</h2>
-          <!-- Filled with the current year by scripts/dates.js -->
-          <span data-year></span>
-        </div>
+        <div class="section-head"><h2>Selected work</h2></div>
         <p class="lede">A curated list of what I've been working on lately, including industry projects, personal projects & much more. <b>Click a project for more details.</b></p>
       </div>
 
@@ -153,6 +147,7 @@
      The pill's label is Sydney's current time (clock-label.js fills
      [data-clock] and sets the button's aria-label); "Sydney NSW" is
      what shows until it runs.
+     Wave Height is a percentage of WATER.waveScale (gl/quality.js).
      Reset restores each slider's value attribute below. -->
 <div class="sea-controls" role="group" aria-label="Water controls">
   <button type="button" class="sea-status glass" aria-label="Settings" aria-expanded="false" aria-controls="sea-panel">
@@ -165,7 +160,7 @@
     </label>
     <label>
       <span>Wave Height</span>
-      <input type="range" id="ctrl-chop" min="0" max="150" value="100">
+      <input type="range" id="ctrl-chop" min="0" max="200" value="100">
     </label>
     <label>
       <span>Reef Proximity</span>

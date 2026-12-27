@@ -5,10 +5,8 @@
    It holds Sydney's sunrise / sunset for a few days and the
    moon's primary phases around today, all as UTC instants.
 
-   The fetch is bounded by FETCH_TIMEOUT_MS and revalidates with
-   the server (Pages caches for ~10 minutes otherwise). Anything
-   missing or malformed resolves to null, or drops just that part;
-   celestial.js then falls back to SKY_DEFAULTS.
+   Anything missing or malformed resolves to null, or drops just
+   that part; celestial.js then falls back to SKY_DEFAULTS.
 
    Local dev: `npm run sky` writes src/public/sky.json, which the
    Vite dev server serves at the same path.
@@ -19,18 +17,16 @@ const FETCH_TIMEOUT_MS = 4000;
 
 const DAY_MS = 86400000;
 const PHASE_STEP = 0.25;
-/* A quarter lunation lasts ~6.6 to ~8.1 days */
 const MIN_QUARTER_MS = 5 * DAY_MS;
 const MAX_QUARTER_MS = 10 * DAY_MS;
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-/* Used for anything sky.json does not provide */
 export const SKY_DEFAULTS = Object.freeze({
   timeZone: 'Australia/Sydney',
-  sunrise: 6,       // local decimal hours
+  sunrise: 6,
   sunset: 18,
-  moonPhase: 0.5    // 0 new, 0.25 first quarter, 0.5 full, 0.75 last quarter
+  moonPhase: 0.5
 });
 
 function isTimeZone(tz){
@@ -65,7 +61,6 @@ function validDays(list){
   return days;
 }
 
-/* All-or-nothing: interpolation needs an unbroken sequence */
 function validPhases(list){
   if (!Array.isArray(list)) return [];
   const phases = [];
@@ -85,8 +80,6 @@ function validPhases(list){
   return phases;
 }
 
-/* Returns { timeZone, days: [{ date, rise, set }], phases: [{ p, t }] }
-   (instants in ms), or null if nothing usable is left. */
 export function validateSky(raw){
   if (!raw || raw.version !== 1) return null;
 
@@ -100,7 +93,6 @@ export function validateSky(raw){
   return { timeZone: tz, days, phases };
 }
 
-/* Resolves to validated sky data, or null on any failure */
 export async function loadSky(){
   const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
   const timer = ctrl ? setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS) : 0;

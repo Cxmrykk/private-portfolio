@@ -23,7 +23,6 @@ export function initSparkline() {
       padY + (1 - (loss[i] - min) / (max - min)) * (h - padY * 2)
     ];
 
-    /* Update to a light, translucent grid for Dark Aero contrast */
     ctx.strokeStyle = 'rgba(255,255,255,.15)';
     ctx.lineWidth = 1;
     for (let g = 1; g < 4; g++){
@@ -31,11 +30,9 @@ export function initSparkline() {
       ctx.beginPath(); ctx.moveTo(padX, y); ctx.lineTo(w - padX, y); ctx.stroke();
     }
 
-    /* Update line to brighter glowing cyan tones */
     const line = ctx.createLinearGradient(0, 0, w, 0);
     line.addColorStop(0, '#3fc0f0'); line.addColorStop(1, '#a5e4ff');
 
-    /* Update area wash to a translucent glowing cyan */
     const area = ctx.createLinearGradient(0, 0, 0, h);
     area.addColorStop(0, 'rgba(165,228,255,.4)');
     area.addColorStop(1, 'rgba(165,228,255,0)');
@@ -60,4 +57,3 @@ export function initSparkline() {
   render();
   let t; window.addEventListener('resize', () => { clearTimeout(t); t = setTimeout(render, 150); });
 }
-
