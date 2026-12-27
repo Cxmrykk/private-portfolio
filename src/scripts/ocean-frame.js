@@ -6,6 +6,8 @@
      camera       scroll-driven dive camera, riding the swell near
                   the surface (gl/camera.js)
      light        sun / moon key light and sky uniforms (gl/lighting.js)
+     skyMap       the clear sky, recomputed when the sun or moon
+                  moves (gl/atmosphere.js; skyVersion bumps)
      water        depth, turbidity, wave scale (Wave Height slider)
      spectrum     the wave spectrum, built on the CPU once and
                   uploaded to both contexts (version bumps on rebuild)
@@ -21,6 +23,7 @@
 import { lerp, smoothstep } from './gl/core/math.js';
 import { createCamera, updateCamera } from './gl/camera.js';
 import { createLighting, updateLighting, waterOptics } from './gl/lighting.js';
+import { Atmosphere } from './gl/atmosphere.js';
 import { createBubbleBuffer, updateBubbles } from './gl/bubble-field.js';
 import { LensWater } from './gl/lens-water.js';
 import { buildSpectrum, gaussianNoise } from './gl/render/spectrum.js';
@@ -38,6 +41,7 @@ export class FrameBuilder {
     this.noise = gaussianNoise(this.size);
     this.camera = createCamera();
     this.lighting = createLighting();
+    this.atmosphere = new Atmosphere();
     this.lens = new LensWater();
     this.astro = { sun: [0, 1, 0], moon: [0, -1, 0], phase: 0.5 };
     this.lastSky = new Float64Array(9).fill(NaN);
@@ -48,7 +52,7 @@ export class FrameBuilder {
       camera: this.camera,
       side: 1, surfaceY: 0, under: 0,
       light: this.lighting.uniforms,
-      moonLight: [0, 0, 0],
+      skyMap: this.atmosphere.data,
       skyVersion: 0,
       water: {
         depth: WATER.deepDepth, scale: WATER.waveScale, choppiness: WATER.choppiness, foam: WATER.foam,
@@ -96,8 +100,10 @@ export class FrameBuilder {
     celestial.write(state.now, state.dayTime, this.astro);
     updateLighting(L, this.astro.sun, this.astro.moon, this.astro.phase, WATER.clouds);
     f.light = L.uniforms;
-    f.moonLight = L.moonLight;
-    if (this.skyMoved()) f.skyVersion += 1;
+    if (this.skyMoved()){
+      f.skyMap = this.atmosphere.update(this.astro.sun, this.astro.moon, L.moonLight);
+      f.skyVersion += 1;
+    }
     f.phase = L.phase;
     f.envLight = L.envLight;
     f.primaryCol = L.primaryCol;
@@ -135,10 +141,11 @@ export class FrameBuilder {
 
     /* ---- water running off the lens after surfacing ----
        Runs on real time, so it also clears while the sea is paused. */
+    const aspect = window.innerWidth / Math.max(1, window.innerHeight);
     if (under || !smooth) this.lens.clear();
-    else if (this.wasUnder) this.lens.start();
+    else if (this.wasUnder) this.lens.start(aspect);
     this.wasUnder = under;
-    this.lens.update(dt, window.innerWidth / Math.max(1, window.innerHeight));
+    this.lens.update(dt, aspect);
 
     /* ---- bubbles ---- */
     f.bubbleCount = updateBubbles(state.clock, this.camera, f.bubbles);

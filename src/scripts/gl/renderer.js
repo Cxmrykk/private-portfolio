@@ -8,11 +8,19 @@
            panels
    Both simulate the same waves from the same spectrum and clock.
 
+   Two resolutions:
+     ocean   the render targets, scaled by the governor in ocean.js
+     glass   the canvas itself, at the screen's pixel density. The
+             glass pass draws straight to it, enlarging the ocean
+             image, so panel and button edges stay sharp however far
+             the ocean is scaled down.
+   Panel rects and scissor boxes are in canvas px.
+
    Per frame:
      waves      FFT wave synthesis (always, so both stay in step)
      probe      water height at the camera (base only)
-     sky        atmosphere (when the sun / moon moved); the sky map
-                every envInterval frames
+     sky        atmosphere upload (when the sun / moon moved, see
+                atmosphere.js); the sky map every envInterval frames
      caustics   refracted light on one repeating tile
      scene      sand seabed, fish, sky → opaque
      water      ocean surface refracting the opaque image → scene
@@ -45,7 +53,7 @@ import { createTargets, destroyTargets } from './render/targets.js';
 import { MAX_GLASS, createGlassPack, packGlass } from './render/glass-pack.js';
 import { cameraUniforms, glassUniforms } from './render/frame-uniforms.js';
 import { createSandTexture } from './sand-texture.js';
-import { SUN_INTENSITY } from './lighting.js';
+import { SKY_HEIGHT, SKY_WIDTH } from './atmosphere.js';
 import { BUBBLE_COUNT } from './bubble-field.js';
 
 const FISH = 320;
@@ -64,13 +72,16 @@ const UI_LENS_REACH = 22;
 const GLASS_UNIFORM_VECTORS = MAX_GLASS * 3 + 40;
 
 export class Renderer {
-  constructor(box, { isUI, tier, maxPixels = Infinity, onAssetReady = null }) {
+  constructor(box, {
+    isUI, tier, maxOceanPixels = Infinity, maxGlassPixels = Infinity, onAssetReady = null,
+  }) {
     this.box = box;
     this.isUI = isUI;
     this.tier = isUI
       ? { ...tier, causticSize: 128, causticGrid: 64, envInterval: tier.envInterval * 2 }
       : tier;
-    this.maxPixels = maxPixels;
+    this.maxOceanPixels = maxOceanPixels;
+    this.maxGlassPixels = maxGlassPixels;
     this.onAssetReady = onAssetReady;
     this.gpu = new Gpu(box.canvas, { alpha: isUI });
     this.canvas = box.canvas;
@@ -125,7 +136,7 @@ export class Renderer {
       width: 512, height: 512, format: 'RGBA8', wrapS: 'repeat', mips: true, anisotropic: true,
     });
     this.atmosphere = gpu.texture({
-      width: 256, height: 128, format: 'RGBA16F', wrapS: 'repeat', wrapT: 'clamp',
+      width: SKY_WIDTH, height: SKY_HEIGHT, format: 'RGBA16F', wrapS: 'repeat', wrapT: 'clamp',
     });
     this.environment = gpu.texture({
       width: 512, height: 256, format: 'RGBA16F', wrapS: 'repeat', wrapT: 'clamp', mips: true,
@@ -133,13 +144,11 @@ export class Renderer {
     this.caustic = gpu.texture({
       width: tier.causticSize, height: tier.causticSize, format: 'R16F', wrapS: 'repeat', mips: true,
     });
-    this.atmosphereTarget = gpu.framebuffer([this.atmosphere]);
     this.environmentTarget = gpu.framebuffer([this.environment]);
     this.causticTarget = gpu.framebuffer([this.caustic]);
 
     const full = (fragment, defines) => gpu.program('fullscreen.vert', fragment, defines);
     this.programs = {
-      atmosphere: full('atmosphere.frag'),
       environment: full('environment.frag'),
       caustic: gpu.program('caustic.vert', 'caustic.frag'),
       sky: gpu.program('background.vert', 'sky.frag'),
@@ -193,15 +202,15 @@ export class Renderer {
   }
 
   /* Runs draw() over the whole target, or once per panel box (UI),
-     with the boxes scaled to the target's size. */
+     with the boxes scaled from canvas px to the target's size. */
   scissored(target, draw) {
     if (!this.isUI) {
       draw();
       return;
     }
     const { gl } = this.gpu;
-    const kx = target.width / this.targets.width;
-    const ky = target.height / this.targets.height;
+    const kx = target.width / this.canvas.width;
+    const ky = target.height / this.canvas.height;
     gl.enable(gl.SCISSOR_TEST);
     for (let i = 0; i < this.pack.boxCount; i++) {
       const b = this.pack.boxes[i];
@@ -215,25 +224,27 @@ export class Renderer {
     gl.disable(gl.SCISSOR_TEST);
   }
 
-  /* Returns false while the programs are not ready yet */
-  draw(frame, items, dpr) {
+  /* density: { ocean, glass }, in pixels per CSS px.
+     Returns false while the programs are not ready yet. */
+  draw(frame, items, density) {
     if (this.status() !== 'ready') return false;
-    const { gpu, box } = this;
+    const { gpu, box, canvas } = this;
     const { gl } = gpu;
 
-    const [w, h] = box.bufferSize(dpr, this.maxPixels);
-    if (this.canvas.width !== w || this.canvas.height !== h) {
-      this.canvas.width = w;
-      this.canvas.height = h;
+    const [cw, ch] = box.bufferSize(density.glass, this.maxGlassPixels);
+    if (canvas.width !== cw || canvas.height !== ch) {
+      canvas.width = cw;
+      canvas.height = ch;
     }
+    const [w, h] = box.bufferSize(Math.min(density.ocean, density.glass), this.maxOceanPixels);
     if (!this.targets || this.targets.width !== w || this.targets.height !== h) {
       if (this.targets) destroyTargets(gpu, this.targets);
       this.targets = createTargets(gpu, w, h);
     }
-    const sx = w / box.width;
-    const sy = h / box.height;
+    const sx = cw / box.width;
+    const sy = ch / box.height;
     const packed = packGlass(this.pack, items, {
-      height: h, sx, sy, cssHeight: box.height, isUI: this.isUI,
+      height: ch, sx, sy, cssHeight: box.height, isUI: this.isUI,
     });
 
     if (frame.spectrum.version !== this.spectrumVersion) {
@@ -258,7 +269,7 @@ export class Renderer {
     this.renderScene(u, frame);
     this.renderWater(u);
     this.renderPost(u, frame);
-    this.renderGlass(u, frame, packed, sx, sy);
+    this.renderGlass(u, frame, packed, sx);
 
     gl.bindVertexArray(null);
     return true;
@@ -291,9 +302,7 @@ export class Renderer {
     const skyMoved = this.skyVersion !== frame.skyVersion;
     if (skyMoved) {
       this.skyVersion = frame.skyVersion;
-      gpu.bind(this.atmosphereTarget);
-      programs.atmosphere.use(u, { uSunIntensity: SUN_INTENSITY, uMoonLight: frame.moonLight });
-      gpu.fullscreen();
+      this.atmosphere.upload(frame.skyMap);
     }
     const due = (this.envFrame++ % this.tier.envInterval) === 0;
     if (skyMoved || due) {
@@ -321,21 +330,12 @@ export class Renderer {
   /* Depth 1 inside the panel boxes, 0 elsewhere on the UI canvas */
   clearDepthMasked() {
     const { gl } = this.gpu;
-    if (!this.isUI) {
-      gl.clearDepth(1);
+    if (this.isUI) {
+      gl.clearDepth(0);
       gl.clear(gl.DEPTH_BUFFER_BIT);
-      return;
     }
-    gl.clearDepth(0);
-    gl.clear(gl.DEPTH_BUFFER_BIT);
     gl.clearDepth(1);
-    gl.enable(gl.SCISSOR_TEST);
-    for (let i = 0; i < this.pack.boxCount; i++) {
-      const b = this.pack.boxes[i];
-      gl.scissor(b[0] - BOX_PAD, b[1] - BOX_PAD, b[2] + 2 * BOX_PAD, b[3] + 2 * BOX_PAD);
-      gl.clear(gl.DEPTH_BUFFER_BIT);
-    }
-    gl.disable(gl.SCISSOR_TEST);
+    this.scissored(this.targets, () => gl.clear(gl.DEPTH_BUFFER_BIT));
   }
 
   renderScene(u, frame) {
@@ -491,8 +491,9 @@ export class Renderer {
     gl.disable(gl.DEPTH_TEST);
   }
 
-  renderGlass(u, frame, packed, sx, sy) {
-    const { gpu, programs, targets, pack, isUI } = this;
+  /* Drawn at the canvas's own resolution, over the enlarged ocean image */
+  renderGlass(u, frame, packed, sx) {
+    const { gpu, programs, targets, pack, canvas, isUI } = this;
     const { gl } = gpu;
     if (packed.needsMips) targets.display.generateMips();
 
@@ -501,10 +502,15 @@ export class Renderer {
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
     }
-    programs.glass.use(u, glassUniforms(frame, pack, packed, {
-      layer: isUI ? 1 : 0, sx, sy, height: targets.height, image: targets.display, imageLod: 0,
-    }));
-    this.scissored(targets, () => gpu.fullscreen());
+    programs.glass.use(
+      u,
+      /* imageLod 0: frost is measured in ocean pixels */
+      glassUniforms(frame, pack, packed, {
+        layer: isUI ? 1 : 0, sx, image: targets.display, imageLod: 0,
+      }),
+      { uInvRes: [1 / canvas.width, 1 / canvas.height] },
+    );
+    this.scissored(canvas, () => gpu.fullscreen());
   }
 
   dispose() {

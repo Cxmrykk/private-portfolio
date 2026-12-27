@@ -25,11 +25,18 @@ import { setClockHour } from './clock-label.js';
    drawn once both contexts are ready and the sky data has loaded
    (or failed / timed out).
 
+   Resolution: the glass (panels, buttons) is drawn at the screen's
+   own pixel density, the ocean behind it at a lower one that the
+   governor adjusts.
+
    Resolution governor: if frames run slower than ~45 fps for a
-   second, the ocean's resolution steps down (to 40% at most); if
-   they run at ~58+ fps for six seconds it steps back up, never
-   above where it started. Add ?perf to the address to log the
-   frame rate and the current scale to the console.
+   second, the ocean's resolution steps down (to MIN_SCALE at most).
+   The glass follows only once the ocean is at its minimum and
+   frames are still slower than ~28 fps, so a browser that caps
+   itself at 30 fps (e.g. to save power) keeps sharp glass. At ~58+
+   fps for six seconds both step back up, the glass first, never
+   above where they started. Add ?perf to the address to log the
+   frame rate and the current scales to the console.
 
    Sky: Sydney's clock, its real sunrise / sunset and the moon's
    real phase (sky.json). The time slider pins the time of day for
@@ -42,17 +49,27 @@ import { setClockHour } from './clock-label.js';
 /* Absolute tolerance for "nothing changed" (px, seconds, 0..1 values) */
 const SIG_EPS = 1e-3;
 
-/* Base-canvas pixel budget and starting render scale */
-const BASE_MAX_PIXELS = 1600 * 900;
-const TOUCH_BASE_MAX_PIXELS = 1280 * 720;
-const TOUCH_SCALE = 0.65;
+/* Ocean: pixel budget, density cap (pixels per CSS px before the
+   governor's scale) and starting scale */
+const OCEAN_MAX_PIXELS = 1600 * 900;
+const OCEAN_MAX_DENSITY = 1.5;
+const TOUCH_OCEAN_MAX_PIXELS = 1280 * 720;
+const TOUCH_OCEAN_MAX_DENSITY = 2;
+const TOUCH_SCALE = 0.75;
+
+/* Glass: native density, up to this many pixels per canvas */
+const GLASS_MAX_PIXELS = 4000000;
 
 /* Governor */
 const SLOW_FRAME = 1 / 45;
+const VERY_SLOW_FRAME = 1 / 28;
 const FAST_FRAME = 1 / 58;
 const STEP_DOWN_AFTER = 1.0;   // s of slow frames
 const STEP_UP_AFTER = 6.0;     // s of fast frames
+const STEP_DOWN = 0.85;
+const STEP_UP = 1.08;
 const MIN_SCALE = 0.4;
+const MIN_GLASS_SCALE = 0.6;
 
 export function initOcean(){
   const seaCanvas = document.getElementById('sea');
@@ -71,26 +88,27 @@ export function initOcean(){
   const running = !reduced;
   const tier = pickTier(coarse);
   const startScale = coarse ? TOUCH_SCALE : (window.innerWidth > 1500 ? 0.7 : 0.8);
+  const oceanMaxDensity = coarse ? TOUCH_OCEAN_MAX_DENSITY : OCEAN_MAX_DENSITY;
+  const oceanMaxPixels = coarse ? TOUCH_OCEAN_MAX_PIXELS : OCEAN_MAX_PIXELS;
   const perfLog = /(?:^|[?&])perf(?:[=&]|$)/.test(window.location.search);
 
-  const governor = { scale: startScale, ema: 1 / 60, slow: 0, fast: 0, logT: 0, frames: 0 };
+  /* scale: the ocean's; glass: the glass's, 1 = native */
+  const governor = { scale: startScale, glass: 1, ema: 1 / 60, slow: 0, fast: 0, logT: 0, frames: 0 };
+  const density = { ocean: 1, glass: 1 };
 
   const seaBox = new CanvasBox(seaCanvas, requestRedraw);
   const uiBox = new CanvasBox(uiCanvas, requestRedraw);
 
-  function makeBase(){
-    return new Renderer(seaBox, {
-      isUI: false, tier,
-      maxPixels: coarse ? TOUCH_BASE_MAX_PIXELS : BASE_MAX_PIXELS,
+  function makeRenderer(box, isUI){
+    return new Renderer(box, {
+      isUI, tier,
+      maxOceanPixels: oceanMaxPixels,
+      maxGlassPixels: GLASS_MAX_PIXELS,
       onAssetReady: requestRedraw
     });
   }
-  function makeUI(){
-    return new Renderer(uiBox, {
-      isUI: true, tier, maxPixels: Infinity,
-      onAssetReady: requestRedraw
-    });
-  }
+  function makeBase(){ return makeRenderer(seaBox, false); }
+  function makeUI(){ return makeRenderer(uiBox, true); }
 
   let base = null, ui = null;
   try {
@@ -155,7 +173,26 @@ export function initOcean(){
     document.body.classList.add('no-webgl');
   }
 
-  /* Steps the base resolution down when frames run slow, and back up
+  /* One step down: the ocean first; the glass only when that was not
+     enough. Returns false if there is nothing left to lower. */
+  function stepDown(g){
+    if (g.scale > MIN_SCALE){
+      g.scale = Math.max(MIN_SCALE, g.scale * STEP_DOWN);
+      return true;
+    }
+    if (g.ema > VERY_SLOW_FRAME && g.glass > MIN_GLASS_SCALE){
+      g.glass = Math.max(MIN_GLASS_SCALE, g.glass * STEP_DOWN);
+      return true;
+    }
+    return false;
+  }
+
+  function stepUp(g){
+    if (g.glass < 1) g.glass = Math.min(1, g.glass * STEP_UP);
+    else if (g.scale < startScale) g.scale = Math.min(startScale, g.scale * STEP_UP);
+  }
+
+  /* Steps the resolution down when frames run slow, and back up
      (never past the start) when there is headroom. */
   function govern(dt){
     const g = governor;
@@ -165,20 +202,21 @@ export function initOcean(){
     else if (g.ema < FAST_FRAME){ g.fast += dt; g.slow = 0; }
     else { g.slow = 0; g.fast = 0; }
 
-    if (g.slow > STEP_DOWN_AFTER && g.scale > MIN_SCALE){
-      g.scale = Math.max(MIN_SCALE, g.scale * 0.85);
+    if (g.slow > STEP_DOWN_AFTER){
       g.slow = 0;
-      g.ema = 1 / 60;
-    } else if (g.fast > STEP_UP_AFTER && g.scale < startScale){
-      g.scale = Math.min(startScale, g.scale * 1.08);
+      if (stepDown(g)) g.ema = 1 / 60;
+    } else if (g.fast > STEP_UP_AFTER){
       g.fast = 0;
+      stepUp(g);
     }
 
     if (perfLog){
       g.frames++;
       g.logT += dt;
       if (g.logT >= 2){
-        console.info(`[ocean] ${(g.frames / g.logT).toFixed(1)} fps · scale ${g.scale.toFixed(2)}`);
+        console.info(`[ocean] ${(g.frames / g.logT).toFixed(1)} fps`
+          + ` · ocean ${g.scale.toFixed(2)} (${density.ocean.toFixed(2)} px/CSS px)`
+          + ` · glass ${g.glass.toFixed(2)} (${density.glass.toFixed(2)} px/CSS px)`);
         g.frames = 0;
         g.logT = 0;
       }
@@ -216,7 +254,8 @@ export function initOcean(){
     s[n++] = state.mouseX; s[n++] = state.mouseY;
     s[n++] = state.scroll; s[n++] = state.chop; s[n++] = state.shallow; s[n++] = state.dive;
     s[n++] = state.surfaceY;
-    s[n++] = window.innerWidth; s[n++] = window.innerHeight; s[n++] = dpr; s[n++] = governor.scale;
+    s[n++] = window.innerWidth; s[n++] = window.innerHeight; s[n++] = dpr;
+    s[n++] = governor.scale; s[n++] = governor.glass;
 
     const lists = [layers.base, layers.ui];
     for (let l = 0; l < 2; l++){
@@ -259,9 +298,12 @@ export function initOcean(){
     });
     Dive.setDepth(below);
 
+    density.ocean = Math.min(dpr, oceanMaxDensity) * governor.scale;
+    density.glass = dpr * governor.glass;
+
     syncBlurLayer(layers.ui);
-    base.draw(frame, layers.base, Math.min(dpr, 1.5) * governor.scale);
-    ui.draw(frame, layers.ui, Math.min(dpr, 1.5) * governor.scale);
+    base.draw(frame, layers.base, density);
+    ui.draw(frame, layers.ui, density);
 
     /* The probe reads back asynchronously; redraw once more when a
        static page learns the real water height. */
@@ -421,4 +463,3 @@ export function initOcean(){
     });
   }
 }
-
