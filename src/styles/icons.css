@@ -1,0 +1,32 @@
+/* ============================================================
+   INLINE ICONS — small SVGs that sit beside a line of text
+   Both files have transparent padding around the artwork; the
+   negative margins cancel it, so spacing is measured from the
+   visible shape.
+   ============================================================ */
+
+/* ---------- UTS logo, left of the hero eyebrow ----------
+   Flex keeps the logo beside the text when the line wraps on
+   narrow phones. */
+.hero p.eyebrow{
+  display:flex; align-items:center; gap:.3em;
+  line-height:1.35;
+}
+
+/* The artwork is black; inverted, it matches the white hero type.
+   ~14% of the width is padding on each side (.4em here). */
+.uts-logo{
+  flex:none; display:block;
+  width:auto; height:2.2em;
+  margin-left:-.4em;
+  filter:invert(1) drop-shadow(0 1px 2px rgba(4,40,70,.55));
+}
+
+/* ---------- Australian flag orb, in the Settings pill ----------
+   The orb fills the middle 75% of its box: ~16px visible. The
+   vertical margins keep it from making the pill any taller. */
+.flag-orb{
+  flex:none; display:block;
+  width:21px; height:21px;
+  margin:-5px -3px -5px 4px;
+}

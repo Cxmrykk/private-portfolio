@@ -37,7 +37,7 @@
          Stops are a viewport apart; scrolling inside a stop never
          carries over into the next one. -->
     <section class="hero" data-stop>
-      <p class="eyebrow">Software Engineering (Honours) — Final Year</p>
+      <p class="eyebrow"><img class="uts-logo" src="./assets/uts-logo.svg" width="640" height="480" alt="University of Technology Sydney"><span>Software Engineering (Honours) — Final Year</span></p>
       <h1>merrick.cam
         <em>Bringing concepts to life with innovative software — both as a hobby and in the professional industry.</em>
       </h1>
@@ -146,12 +146,14 @@
      above it. settings-toggle.js drives .is-open / aria-expanded.
      The pill's label is Sydney's current time (clock-label.js fills
      [data-clock] and sets the button's aria-label); "Sydney NSW" is
-     what shows until it runs.
+     what shows until it runs. The flag orb stays outside
+     [data-clock], whose contents are replaced as the time changes.
      Wave Height is a percentage of WATER.waveScale (gl/quality.js).
      Reset restores each slider's value attribute below. -->
 <div class="sea-controls" role="group" aria-label="Water controls">
   <button type="button" class="sea-status glass" aria-label="Settings" aria-expanded="false" aria-controls="sea-panel">
     <span class="settings-hint" data-clock>Sydney NSW</span>
+    <img class="flag-orb" src="./assets/australian-flag-orb.svg" width="21" height="21" alt="">
   </button>
   <div class="sea-panel glass" id="sea-panel">
     <label>
